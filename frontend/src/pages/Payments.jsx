@@ -62,7 +62,24 @@ export default function Payments() {
     }
   };
 
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '—';
+    const date = new Date(dateStr);
+    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  const format12h = (time24) => {
+    if (!time24) return '—';
+    const [hours, mins] = time24.split(':');
+    let h = parseInt(hours);
+    const m = mins.slice(0, 2);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${h}:${m} ${ampm}`;
+  };
+
   const totalRevenue = payments.reduce((s, p) => s + parseFloat(p.amount || 0), 0);
+  const highestPay = payments.length ? Math.max(...payments.map(p => parseFloat(p.amount || 0))) : 0;
 
   return (
     <div className="page">
@@ -70,13 +87,13 @@ export default function Payments() {
       <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 24 }}>
         <div className="kpi-card">
           <div className="kpi-icon blue"><DollarSign size={22} strokeWidth={2} /></div>
-          <div className="kpi-value">₹{totalRevenue.toLocaleString()}</div>
-          <div className="kpi-label">Total Revenue</div>
+          <div className="kpi-value">₹{highestPay.toLocaleString()}</div>
+          <div className="kpi-label">Highest Pay</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-icon green"><ReceiptText size={22} strokeWidth={2} /></div>
           <div className="kpi-value">{payments.length}</div>
-          <div className="kpi-label">Total Transactions</div>
+          <div className="kpi-label">Total Payments</div>
         </div>
         <div className="kpi-card">
           <div className="kpi-icon orange"><TrendingUp size={22} strokeWidth={2} /></div>
@@ -118,11 +135,11 @@ export default function Payments() {
                         </div>
                       </div>
                     </td>
-                    <td>{p.bookings?.booking_date || '—'}</td>
-                    <td>{p.bookings?.start_time?.slice(0, 5)} – {p.bookings?.end_time?.slice(0, 5)}</td>
+                    <td>{formatDate(p.bookings?.booking_date)}</td>
+                    <td>{format12h(p.bookings?.start_time)} – {format12h(p.bookings?.end_time)}</td>
                     <td><strong style={{ color: 'var(--green-700)' }}>₹{parseFloat(p.amount).toLocaleString()}</strong></td>
                     <td><span className="badge badge-blue">{p.method}</span></td>
-                    <td>{new Date(p.paid_at).toLocaleString()}</td>
+                    <td>{formatDate(p.paid_at)}</td>
                     <td>
                       <button className="btn btn-danger btn-sm" onClick={() => handleDelete(p.id)} title="Delete Payment">
                         <Trash2 size={14} />

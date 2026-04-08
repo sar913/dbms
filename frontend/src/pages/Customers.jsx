@@ -22,10 +22,12 @@ export default function Customers() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError(''); setSuccess('');
-    if (!form.name.trim() || !form.phone.trim()) {
-      setError('Name and phone are required.'); return;
-    }
+    setError('');
+    // Enhanced Validation
+    if (!form.name.trim()) { setError('Name is required.'); return; }
+    if (!/^\d{10}$/.test(form.phone)) { setError('Phone must be exactly 10 digits.'); return; }
+    if (form.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email)) { setError('Invalid email format.'); return; }
+
     setSubmitting(true);
     try {
       await createCustomer(form);
@@ -60,7 +62,6 @@ export default function Customers() {
           </div>
           <div className="card-body">
             {error && <div className="alert alert-error">{error}</div>}
-            {success && <div className="alert alert-success">{success}</div>}
             <form onSubmit={handleSubmit}>
               <div className="form-group">
                 <label>Full Name *</label>

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { getBookings, createBooking, cancelBooking, deleteBooking, checkSlot, getCustomers, getItems } from '../services/api';
 
-const TURF_PRICE = 100;
+const TURF_PRICE = 500;
 const PLAYER_FEE = 30;
 
 export default function Bookings() {
@@ -90,9 +90,22 @@ export default function Bookings() {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError(''); setSuccess('');
+    
+    // Detailed Validation
     if (!form.customer_id) { setError('Please select a customer.'); return; }
     if (!form.booking_date || !form.start_time || !form.end_time) { setError('Date and time are required.'); return; }
-    if (form.start_time >= form.end_time) { setError('End time must be after start time.'); return; }
+    
+    const today = new Date().toISOString().split('T')[0];
+    if (form.booking_date < today) {
+      setError('Booking date cannot be in the past.');
+      return;
+    }
+
+    if (form.start_time >= form.end_time) {
+      setError('End time must be after start time.');
+      return;
+    }
+
     if (slotStatus === 'unavailable') { setError('This slot is already booked.'); return; }
 
     const itemsPayload = Object.entries(form.selectedItems).map(([item_id, quantity]) => {
@@ -121,6 +134,22 @@ export default function Bookings() {
     } finally { setSubmitting(false); }
   };
 
+
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '—';
+    const date = new Date(dateStr);
+    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  const format12h = (time24) => {
+    if (!time24) return '—';
+    const [hours, mins] = time24.split(':');
+    let h = parseInt(hours);
+    const m = mins.slice(0, 2);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${h}:${m} ${ampm}`;
+  };
 
   const handleCancel = async (id) => {
     if (!window.confirm('Mark this booking as cancelled?')) return;
@@ -164,11 +193,11 @@ export default function Bookings() {
                 <div className="form-row">
                   <div className="form-group">
                     <label>Start Time *</label>
-                    <input type="time" value={form.start_time} onChange={e => setForm(p => ({ ...p, start_time: e.target.value }))} />
+                    <input type="time" step="1800" value={form.start_time} onChange={e => setForm(p => ({ ...p, start_time: e.target.value }))} />
                   </div>
                   <div className="form-group">
                     <label>End Time *</label>
-                    <input type="time" value={form.end_time} onChange={e => setForm(p => ({ ...p, end_time: e.target.value }))} />
+                    <input type="time" step="1800" value={form.end_time} onChange={e => setForm(p => ({ ...p, end_time: e.target.value }))} />
                   </div>
                 </div>
 
@@ -277,11 +306,11 @@ export default function Bookings() {
                           </div>
                         </div>
                       </td>
-                      <td>{b.booking_date}</td>
+                      <td>{formatDate(b.booking_date)}</td>
                       <td>
                         <span style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
                           <Clock size={13} color="var(--gray-400)" />
-                          {b.start_time?.slice(0, 5)} – {b.end_time?.slice(0, 5)}
+                          {format12h(b.start_time)} – {format12h(b.end_time)}
                         </span>
                       </td>
                       <td>{b.num_players}</td>

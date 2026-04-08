@@ -13,7 +13,7 @@ import {
   FileText,
   Loader2,
 } from 'lucide-react';
-import { getBookings, getPayments, getMaintenance, getReportStats } from '../services/api';
+import { getBookings, getPayments, getMaintenance, getReportStats, getCustomers } from '../services/api';
 import {
   AreaChart,
   Area,
@@ -35,8 +35,11 @@ export default function Dashboard() {
   const [stats, setStats] = useState({
     totalBookings: 0,
     confirmedBookings: 0,
+    cancelledBookings: 0,
     totalRevenue: 0,
     maintenanceCost: 0,
+    totalCustomers: 0,
+    nextBooking: null,
     recentBookings: [],
     recentPayments: [],
     dailyTrend: [],
@@ -51,10 +54,11 @@ export default function Dashboard() {
 
   const loadData = async () => {
     try {
-      const [bookRes, payRes, mntRes] = await Promise.all([
+      const [bookRes, payRes, mntRes, custRes] = await Promise.all([
         getBookings(),
         getPayments(),
         getMaintenance(),
+        getCustomers(),
       ]);
 
       const bookings = bookRes.data || [];
@@ -75,11 +79,22 @@ export default function Dashboard() {
           .reduce((sum, p) => sum + parseFloat(p.amount || 0), 0)
       }));
 
+      const now = new Date();
+      const todayStr = now.toISOString().split('T')[0];
+      const currentTime = now.toTimeString().slice(0, 8);
+
+      const nextBooking = bookings
+        .filter(b => b.status === 'confirmed' && (b.booking_date > todayStr || (b.booking_date === todayStr && b.start_time > currentTime)))
+        .sort((a, b) => a.booking_date.localeCompare(b.booking_date) || a.start_time.localeCompare(b.start_time))[0];
+
       setStats({
         totalBookings: bookings.length,
         confirmedBookings: bookings.filter(b => b.status === 'confirmed').length,
+        cancelledBookings: bookings.filter(b => b.status === 'cancelled').length,
         totalRevenue: payments.reduce((s, p) => s + parseFloat(p.amount || 0), 0),
         maintenanceCost: maintenance.reduce((s, m) => s + parseFloat(m.cost || 0), 0),
+        totalCustomers: (custRes.data || []).length,
+        nextBooking,
         recentBookings: bookings.slice(0, 5),
         recentPayments: payments.slice(0, 5),
         dailyTrend,
@@ -120,11 +135,11 @@ export default function Dashboard() {
       doc.text("Executive Summary", 14, 55);
 
       const summaryData = [
-        ["Total Revenue", `Rs. ${data.revenue.total.toLocaleString()}`],
+        ["Total Bookings", data.bookings.total.toString()],
         ["Total Maintenance Cost", `Rs. ${data.costs.total.toLocaleString()}`],
         ["Net Profit", `Rs. ${data.profit.total.toLocaleString()}`],
         ["Profit Margin", `${data.revenue.total ? ((data.profit.total / data.revenue.total) * 100).toFixed(1) : 0}%`],
-        ["Total Bookings", data.bookings.total.toString()],
+        ["Total Revenue", `Rs. ${data.revenue.total.toLocaleString()}`],
       ];
 
       autoTable(doc, {
@@ -146,7 +161,20 @@ export default function Dashboard() {
         headStyles: { fillColor: primaryColor }
       });
 
-      // Footer
+      // Top Daily Bookings
+      doc.setFontSize(16);
+      doc.text("Top Daily Bookings (Recent)", 14, doc.lastAutoTable.finalY + 20);
+      const topBookings = data.trends.dailyBookings.slice(0, 3).map(b => {
+        const [y, m, d] = b.date.split('-');
+        const bd = new Date(y, m - 1, d).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        return [bd, b.count.toString(), `Rs. ${b.amount.toLocaleString()}`];
+      });
+      autoTable(doc, {
+        startY: doc.lastAutoTable.finalY + 25,
+        head: [['Date', 'Bookings', 'Total Amount']],
+        body: topBookings.length > 0 ? topBookings : [['—', '0', 'Rs. 0']],
+        headStyles: { fillColor: primaryColor }
+      });
 
       // Footer
       doc.setFontSize(10);
@@ -164,11 +192,26 @@ export default function Dashboard() {
 
   if (loading) return <div className="spinner-wrap"><div className="spinner" /></div>;
 
+  const formatDate = (dateStr) => {
+    if (!dateStr) return '—';
+    const date = new Date(dateStr);
+    return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  };
+
+  const format12h = (time24) => {
+    if (!time24) return '—';
+    const [hours, mins] = time24.split(':');
+    let h = parseInt(hours);
+    const m = mins.slice(0, 2);
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${h}:${m} ${ampm}`;
+  };
+
   const kpis = [
-    { Icon: CalendarDays, label: 'Total Bookings', value: stats.totalBookings, sub: `${stats.confirmedBookings} confirmed`, cls: 'green' },
-    { Icon: DollarSign, label: 'Total Revenue', value: `₹${stats.totalRevenue.toLocaleString()}`, sub: 'from payments', cls: 'blue' },
-    { Icon: TrendingUp, label: 'Net Profit', value: `₹${(stats.totalRevenue - stats.maintenanceCost).toLocaleString()}`, sub: 'Rev - Cost', cls: 'orange' },
-    { Icon: Wrench, label: 'Maintenance', value: `₹${stats.maintenanceCost.toLocaleString()}`, sub: 'total logged', cls: 'red' },
+    { Icon: CalendarDays, label: 'Total Bookings', value: stats.totalBookings, cls: 'green' },
+    { Icon: TrendingUp, label: 'Customers', value: stats.totalCustomers, cls: 'orange' },
+    { Icon: DollarSign, label: 'Total Revenue', value: `₹${stats.totalRevenue.toLocaleString()}`, cls: 'red' },
   ];
 
   return (
@@ -184,16 +227,30 @@ export default function Dashboard() {
       </div>
 
       <div className="kpi-grid">
-        {kpis.map(({ Icon, label, value, sub, cls }) => (
+        {kpis.map(({ Icon, label, value, cls }) => (
           <div className="kpi-card" key={label}>
             <div className={`kpi-icon ${cls}`}>
               <Icon size={22} strokeWidth={2} />
             </div>
             <div className="kpi-value">{value}</div>
             <div className="kpi-label">{label}</div>
-            <div className="kpi-sub">{sub}</div>
           </div>
         ))}
+
+        {/* Dynamic Next Slot Card */}
+        <div className="kpi-card highlight gold-border">
+          <div className="kpi-icon gold">
+            <Calendar size={22} strokeWidth={2} />
+          </div>
+          <div className="kpi-value" style={{ fontSize: '1.2rem', marginBottom: 4 }}>
+            {stats.nextBooking ? stats.nextBooking.customers?.name : '—'}
+          </div>
+          <div className="kpi-label" style={{ textTransform: 'none', color: 'var(--gray-400)', fontWeight: 500 }}>
+            {stats.nextBooking 
+              ? `${formatDate(stats.nextBooking.booking_date)} @ ${format12h(stats.nextBooking.start_time)}` 
+              : 'No upcoming slots'}
+          </div>
+        </div>
       </div>
 
       <div className="recent-grid" style={{ gridTemplateColumns: '1fr', marginBottom: 24 }}>
@@ -234,8 +291,8 @@ export default function Dashboard() {
                 {stats.recentBookings.map(b => (
                   <tr key={b.id}>
                     <td>{b.customers?.name}</td>
-                    <td>{b.booking_date}</td>
-                    <td>{b.start_time?.slice(0, 5)}–{b.end_time?.slice(0, 5)}</td>
+                    <td>{formatDate(b.booking_date)}</td>
+                    <td>{format12h(b.start_time)} – {format12h(b.end_time)}</td>
                     <td>
                       <span className={`badge ${b.status === 'confirmed' ? 'badge-green' : 'badge-red'}`}>
                         {b.status}

@@ -1,4 +1,4 @@
-const supabase = require('../config/supabase');
+const db = require('../config/db');
 
 // GET generate business report stats
 const getReportStats = async (req, res) => {
@@ -8,34 +8,27 @@ const getReportStats = async (req, res) => {
       return res.status(400).json({ error: 'Start and end dates are required (YYYY-MM-DD)' });
     }
 
+    // MySQL range queries use the date string directly or with STR_TO_DATE (MySQL is good with YYYY-MM-DD)
+    
     // 1. Fetch Payments in range
-    const { data: payments, error: payError } = await supabase
-      .from('payments')
-      .select('amount, method, paid_at')
-      .gte('paid_at', `${start}T00:00:00Z`)
-      .lte('paid_at', `${end}T23:59:59Z`);
-
-    if (payError) throw payError;
+    const [payments] = await db.query(
+      'SELECT amount, method, paid_at FROM payments WHERE paid_at BETWEEN ? AND ?',
+      [`${start} 00:00:00`, `${end} 23:59:59`]
+    );
 
     // 2. Fetch Maintenance in range
-    const { data: maintenance, error: mntError } = await supabase
-      .from('maintenance')
-      .select('cost, logged_at')
-      .gte('logged_at', `${start}T00:00:00Z`)
-      .lte('logged_at', `${end}T23:59:59Z`);
-
-    if (mntError) throw mntError;
+    const [maintenance] = await db.query(
+      'SELECT cost, logged_at FROM maintenance WHERE logged_at BETWEEN ? AND ?',
+      [`${start} 00:00:00`, `${end} 23:59:59`]
+    );
 
     // 3. Fetch Bookings in range (for status breakdown)
-    const { data: bookings, error: bookError } = await supabase
-      .from('bookings')
-      .select('status, booking_date, turf_price, player_fee, total_amount')
-      .gte('booking_date', start)
-      .lte('booking_date', end);
+    const [bookings] = await db.query(
+      'SELECT status, booking_date, turf_price, player_fee, total_amount FROM bookings WHERE booking_date BETWEEN ? AND ?',
+      [start, end]
+    );
 
-    if (bookError) throw bookError;
-
-    // --- Aggregation ---
+    // --- Aggregation in JS (keeps consistency with previous implementation) ---
     const totalRevenue = payments.reduce((sum, p) => sum + parseFloat(p.amount || 0), 0);
     const totalMaintenance = maintenance.reduce((sum, m) => sum + parseFloat(m.cost || 0), 0);
     const netProfit = totalRevenue - totalMaintenance;
@@ -43,7 +36,9 @@ const getReportStats = async (req, res) => {
     // Daily Revenue Breakdown (for Trend Chart)
     const dailyRevenueMap = {};
     payments.forEach(p => {
-      const date = p.paid_at.split('T')[0];
+      // padLeft/split for date consistency
+      const pDate = new Date(p.paid_at);
+      const date = new Date(pDate.getTime() - pDate.getTimezoneOffset() * 60000).toISOString().split('T')[0];
       dailyRevenueMap[date] = (dailyRevenueMap[date] || 0) + parseFloat(p.amount || 0);
     });
     const dailyRevenueTrend = Object.entries(dailyRevenueMap)
@@ -55,6 +50,23 @@ const getReportStats = async (req, res) => {
       acc[b.status] = (acc[b.status] || 0) + 1;
       return acc;
     }, {});
+
+    // Daily Bookings Breakdown
+    const dailyBookingsMap = {};
+    bookings.forEach(b => {
+      let dateRaw = b.booking_date;
+      const date = dateRaw instanceof Date 
+        ? new Date(dateRaw.getTime() - dateRaw.getTimezoneOffset() * 60000).toISOString().split('T')[0] 
+        : dateRaw.split('T')[0];
+      if (!dailyBookingsMap[date]) dailyBookingsMap[date] = { count: 0, amount: 0 };
+      dailyBookingsMap[date].count += 1;
+      dailyBookingsMap[date].amount += parseFloat(b.total_amount || 0);
+    });
+    
+    // Sort descending by date
+    const dailyBookings = Object.entries(dailyBookingsMap)
+      .map(([date, data]) => ({ date, count: data.count, amount: data.amount }))
+      .sort((a, b) => b.date.localeCompare(a.date));
 
     // Summary Statistics
     const reportSummary = {
@@ -80,7 +92,8 @@ const getReportStats = async (req, res) => {
         statusBreakdown: statusCounts
       },
       trends: {
-        dailyRevenue: dailyRevenueTrend
+        dailyRevenue: dailyRevenueTrend,
+        dailyBookings: dailyBookings
       }
     };
 
