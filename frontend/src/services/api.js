@@ -4,6 +4,20 @@ const API = axios.create({
   baseURL: import.meta.env.VITE_API_URL || 'http://localhost:5000/api',
 });
 
+// Add interceptor to include turf_id in headers
+API.interceptors.request.use((config) => {
+  const turfId = localStorage.getItem('turf_id');
+  if (turfId) {
+    config.headers['x-turf-id'] = turfId;
+  }
+  return config;
+}, (error) => {
+  return Promise.reject(error);
+});
+
+// ── Auth ───────────────────────────────────────
+export const login = (credentials) => API.post('/auth/login', credentials);
+
 // ── Customers ──────────────────────────────────
 export const getCustomers = () => API.get('/customers');
 export const createCustomer = (data) => API.post('/customers', data);
@@ -36,3 +50,7 @@ export const deleteMaintenance = (id) => API.delete(`/maintenance/${id}`);
 
 // ── Reports ──────────────────────────────────
 export const getReportStats = (start, end) => API.get(`/reports?start=${start}&end=${end}`);
+
+// ── Turf Settings ────────────────────────────
+export const getTurfSettings = () => API.get('/turfs/settings');
+export const updateTurfSettings = (data) => API.put('/turfs/settings', data);

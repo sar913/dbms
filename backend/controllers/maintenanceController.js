@@ -1,11 +1,19 @@
-const db = require('../config/db');
-const { v4: uuidv4 } = require('uuid');
+const supabase = require('../config/db');
 
 // GET all maintenance logs
 const getMaintenance = async (req, res) => {
   try {
-    const [rows] = await db.query('SELECT * FROM maintenance ORDER BY logged_at DESC');
-    res.json(rows);
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
+
+    const { data, error } = await supabase
+      .from('maintenance')
+      .select('*')
+      .eq('turf_id', turfId)
+      .order('logged_at', { ascending: false });
+
+    if (error) throw error;
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -15,16 +23,18 @@ const getMaintenance = async (req, res) => {
 const createMaintenance = async (req, res) => {
   try {
     const { description, cost } = req.body;
+    const turfId = req.headers['x-turf-id'];
+
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
     if (!description) return res.status(400).json({ error: 'Description is required' });
 
-    const id = uuidv4();
-    await db.query(
-      'INSERT INTO maintenance (id, description, cost) VALUES (?, ?, ?)',
-      [id, description, cost || 0]
-    );
+    const { data, error } = await supabase
+      .from('maintenance')
+      .insert([{ description, cost: cost || 0, turf_id: turfId }])
+      .select();
 
-    const [newLog] = await db.query('SELECT * FROM maintenance WHERE id = ?', [id]);
-    res.status(201).json(newLog[0]);
+    if (error) throw error;
+    res.status(201).json(data[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -34,7 +44,16 @@ const createMaintenance = async (req, res) => {
 const deleteMaintenance = async (req, res) => {
   try {
     const { id } = req.params;
-    await db.query('DELETE FROM maintenance WHERE id = ?', [id]);
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
+
+    const { error } = await supabase
+      .from('maintenance')
+      .delete()
+      .eq('id', id)
+      .eq('turf_id', turfId);
+
+    if (error) throw error;
     res.json({ message: 'Log deleted successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });

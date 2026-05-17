@@ -1,10 +1,19 @@
-const db = require('../config/db');
+const supabase = require('../config/db');
 
 // GET all items
 const getItems = async (req, res) => {
   try {
-    const [rows] = await db.query('SELECT * FROM sports_items ORDER BY name ASC');
-    res.json(rows);
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
+
+    const { data, error } = await supabase
+      .from('sports_items')
+      .select('*')
+      .eq('turf_id', turfId)
+      .order('name', { ascending: true });
+
+    if (error) throw error;
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -14,15 +23,23 @@ const getItems = async (req, res) => {
 const createItem = async (req, res) => {
   try {
     const { name, price, quantity } = req.body;
+    const turfId = req.headers['x-turf-id'];
+
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
     if (!name || price === undefined) return res.status(400).json({ error: 'Name and price are required' });
 
-    const [result] = await db.query(
-      'INSERT INTO sports_items (name, price, quantity) VALUES (?, ?, ?)',
-      [name, parseFloat(price), parseInt(quantity) || 0]
-    );
+    const { data, error } = await supabase
+      .from('sports_items')
+      .insert([{ 
+        name, 
+        price: parseFloat(price), 
+        quantity: parseInt(quantity) || 0,
+        turf_id: turfId
+      }])
+      .select();
 
-    const [newItems] = await db.query('SELECT * FROM sports_items WHERE name = ?', [name]);
-    res.status(201).json(newItems[0]);
+    if (error) throw error;
+    res.status(201).json(data[0]);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -32,12 +49,23 @@ const createItem = async (req, res) => {
 const deleteItem = async (req, res) => {
   try {
     const { id } = req.params;
-    await db.query('DELETE FROM sports_items WHERE id = ?', [id]);
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
+
+    const { error } = await supabase
+      .from('sports_items')
+      .delete()
+      .eq('id', id)
+      .eq('turf_id', turfId);
+
+    if (error) {
+      if (error.code === '23503') {
+        return res.status(400).json({ error: 'Cannot delete item already used in bookings' });
+      }
+      throw error;
+    }
     res.json({ message: 'Item deleted successfully' });
   } catch (err) {
-    if (err.code === 'ER_ROW_IS_REFERENCED_2') {
-      return res.status(400).json({ error: 'Cannot delete item already used in bookings' });
-    }
     res.status(500).json({ error: err.message });
   }
 };

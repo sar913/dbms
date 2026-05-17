@@ -1,67 +1,47 @@
-const db = require('../config/db');
+const supabase = require('../config/db');
 
 // Check slot availability
-const checkAvailability = async (booking_date, start_time, end_time, excludeId = null) => {
-  let query = `
-    SELECT id, start_time, end_time 
-    FROM bookings 
-    WHERE booking_date = ? 
-    AND status != 'cancelled' 
-    AND start_time < ? 
-    AND end_time > ?`;
-  
-  const params = [booking_date, end_time, start_time];
+const checkAvailability = async (booking_date, start_time, end_time, turfId, excludeId = null) => {
+  let query = supabase
+    .from('bookings')
+    .select('id, start_time, end_time')
+    .eq('turf_id', turfId)
+    .eq('booking_date', booking_date)
+    .neq('status', 'cancelled')
+    .lt('start_time', end_time)
+    .gt('end_time', start_time);
 
   if (excludeId) {
-    query += ' AND id != ?';
-    params.push(excludeId);
+    query = query.neq('id', excludeId);
   }
 
-  const [rows] = await db.query(query, params);
-  return rows;
+  const { data, error } = await query;
+  if (error) throw error;
+  return data;
 };
 
 // GET all bookings
 const getBookings = async (req, res) => {
   try {
-    const [bookings] = await db.query(`
-      SELECT b.*, 
-             c.name as customer_name, c.phone as customer_phone, c.email as customer_email
-      FROM bookings b
-      JOIN customers c ON b.customer_id = c.id
-      ORDER BY b.booking_date DESC, b.start_time ASC
-    `);
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
 
-    // Fetch items for each booking (In a production app, we'd use a single join or batch query, 
-    // but for this migration we'll keep it simple for now)
-    const enrichedBookings = await Promise.all(bookings.map(async (b) => {
-      const [items] = await db.query(`
-        SELECT bi.*, si.name as item_name, si.price as item_price
-        FROM booking_items bi
-        JOIN sports_items si ON bi.item_id = si.id
-        WHERE bi.booking_id = ?
-      `, [b.id]);
+    const { data, error } = await supabase
+      .from('bookings')
+      .select(`
+        *,
+        customers(*),
+        booking_items(
+          *,
+          sports_items(*)
+        )
+      `)
+      .eq('turf_id', turfId)
+      .order('booking_date', { ascending: false })
+      .order('start_time', { ascending: true });
 
-      return {
-        ...b,
-        customers: {
-          id: b.customer_id,
-          name: b.customer_name,
-          phone: b.customer_phone,
-          email: b.customer_email
-        },
-        booking_items: items.map(it => ({
-          ...it,
-          sports_items: {
-            id: it.item_id,
-            name: it.item_name,
-            price: it.item_price
-          }
-        }))
-      };
-    }));
-
-    res.json(enrichedBookings);
+    if (error) throw error;
+    res.json(data);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -69,7 +49,7 @@ const getBookings = async (req, res) => {
 
 // POST create booking
 const createBooking = async (req, res) => {
-  const connection = await db.getConnection();
+  let createdBookingId = null;
   try {
     const {
       customer_id,
@@ -81,13 +61,15 @@ const createBooking = async (req, res) => {
       player_fee,
       items = []
     } = req.body;
+    const turfId = req.headers['x-turf-id'];
 
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
     if (!customer_id || !booking_date || !start_time || !end_time) {
       return res.status(400).json({ error: 'customer_id, booking_date, start_time, end_time are required' });
     }
 
     // Check for overlapping bookings
-    const overlapping = await checkAvailability(booking_date, start_time, end_time);
+    const overlapping = await checkAvailability(booking_date, start_time, end_time, turfId);
     if (overlapping.length > 0) {
       return res.status(409).json({
         error: 'Slot not available',
@@ -100,45 +82,73 @@ const createBooking = async (req, res) => {
     const end = new Date(`1970-01-01T${end_time}:00`);
     const durationHours = (end - start) / (1000 * 60 * 60);
 
-    if (durationHours <= 0) {
-      return res.status(400).json({ error: 'End time must be after start time' });
+    if (durationHours <= 0) return res.status(400).json({ error: 'End time must be after start time' });
+
+    // Fetch Turf Settings for Pricing
+    const { data: turf, error: turfErr } = await supabase
+      .from('turfs')
+      .select('hourly_rate, enable_per_person_fee, per_person_fee, enable_item_charges')
+      .eq('id', turfId)
+      .single();
+
+    if (turfErr) throw turfErr;
+
+    // Calculate totals based on settings
+    const final_turf_price = durationHours * parseFloat(turf.hourly_rate || 1000);
+    
+    let final_player_fee = 0;
+    if (turf.enable_per_person_fee) {
+      final_player_fee = parseInt(num_players || 1) * parseFloat(turf.per_person_fee || 50);
     }
 
-    // Calculate totals
-    const final_turf_price = durationHours * parseFloat(turf_price || 100);
-    const final_player_fee = parseInt(num_players || 1) * parseFloat(player_fee || 30);
-    const itemsTotal = items.reduce((sum, item) => sum + (item.unit_price * item.quantity), 0);
+    let itemsTotal = 0;
+    if (turf.enable_item_charges) {
+      itemsTotal = items.reduce((sum, item) => sum + (item.unit_price * item.quantity), 0);
+    }
+
     const total_amount = final_turf_price + final_player_fee + itemsTotal;
 
-    await connection.beginTransaction();
+    const { data: bookingData, error: bookingError } = await supabase
+      .from('bookings')
+      .insert([{
+        customer_id,
+        booking_date,
+        start_time,
+        end_time,
+        num_players: num_players || 1,
+        turf_price: final_turf_price,
+        player_fee: final_player_fee,
+        total_amount,
+        status: 'confirmed',
+        turf_id: turfId
+      }])
+      .select();
 
-    const { v4: uuidv4 } = require('uuid');
-    const bookingId = uuidv4();
+    if (bookingError) throw bookingError;
+    const newBooking = bookingData[0];
+    createdBookingId = newBooking.id;
 
-    // Single Insert booking with manual ID
-    await connection.query(`
-      INSERT INTO bookings (id, customer_id, booking_date, start_time, end_time, num_players, turf_price, player_fee, total_amount, status)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed')
-    `, [bookingId, customer_id, booking_date, start_time, end_time, num_players || 1, final_turf_price, final_player_fee, total_amount]);
-
-
-    // Insert booking items if any
     if (items.length > 0) {
-      for (const item of items) {
-        await connection.query(
-          'INSERT INTO booking_items (booking_id, item_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
-          [bookingId, item.item_id, item.quantity, item.unit_price]
-        );
+      const bookingItems = items.map(item => ({
+        booking_id: createdBookingId,
+        item_id: item.item_id,
+        quantity: item.quantity,
+        unit_price: item.unit_price
+      }));
+
+      const { error: itemsError } = await supabase
+        .from('booking_items')
+        .insert(bookingItems);
+
+      if (itemsError) {
+        await supabase.from('bookings').delete().eq('id', createdBookingId);
+        throw itemsError;
       }
     }
 
-    await connection.commit();
-    res.status(201).json({ id: bookingId, ...req.body, total_amount });
+    res.status(201).json({ ...newBooking, items_count: items.length });
   } catch (err) {
-    await connection.rollback();
     res.status(500).json({ error: err.message });
-  } finally {
-    connection.release();
   }
 };
 
@@ -146,12 +156,14 @@ const createBooking = async (req, res) => {
 const checkSlot = async (req, res) => {
   try {
     const { booking_date, start_time, end_time } = req.query;
+    const turfId = req.headers['x-turf-id'];
 
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
     if (!booking_date || !start_time || !end_time) {
       return res.status(400).json({ error: 'booking_date, start_time, end_time are required' });
     }
 
-    const overlapping = await checkAvailability(booking_date, start_time, end_time);
+    const overlapping = await checkAvailability(booking_date, start_time, end_time, turfId);
     res.json({ available: overlapping.length === 0, conflicts: overlapping });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -162,7 +174,16 @@ const checkSlot = async (req, res) => {
 const cancelBooking = async (req, res) => {
   try {
     const { id } = req.params;
-    await db.query('UPDATE bookings SET status = ? WHERE id = ?', ['cancelled', id]);
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
+
+    const { error } = await supabase
+      .from('bookings')
+      .update({ status: 'cancelled' })
+      .eq('id', id)
+      .eq('turf_id', turfId);
+
+    if (error) throw error;
     res.json({ message: 'Booking cancelled' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -173,15 +194,13 @@ const cancelBooking = async (req, res) => {
 const deleteBooking = async (req, res) => {
   try {
     const { id } = req.params;
+    const turfId = req.headers['x-turf-id'];
+    if (!turfId) return res.status(400).json({ error: 'turf_id is required' });
 
-    // MySQL handles cascade via schema (ON DELETE CASCADE), 
-    // but payments might be RESTRICT. Let's check schema.
-    // In our schema: payments references bookings ON DELETE RESTRICT.
-    // So we must delete payments manually.
-    await db.query('DELETE FROM payments WHERE booking_id = ?', [id]);
+    await supabase.from('payments').delete().eq('booking_id', id).eq('turf_id', turfId);
     
-    // booking_items is ON DELETE CASCADE, so it's automatic.
-    await db.query('DELETE FROM bookings WHERE id = ?', [id]);
+    const { error } = await supabase.from('bookings').delete().eq('id', id).eq('turf_id', turfId);
+    if (error) throw error;
 
     res.json({ message: 'Booking deleted successfully' });
   } catch (err) {

@@ -1,17 +1,24 @@
-const db = require('../config/db');
+const supabase = require('../config/db');
 
 // GET items for a booking
 const getBookingItems = async (req, res) => {
   try {
     const { bookingId } = req.params;
-    const [rows] = await db.query(
-      `SELECT bi.*, si.name, si.price 
-       FROM booking_items bi 
-       JOIN sports_items si ON bi.item_id = si.id 
-       WHERE bi.booking_id = ?`,
-      [bookingId]
-    );
-    res.json(rows);
+    const { data, error } = await supabase
+      .from('booking_items')
+      .select('*, sports_items(name, price)')
+      .eq('booking_id', bookingId);
+
+    if (error) throw error;
+
+    // Flatten for frontend consistency if needed
+    const enriched = data.map(item => ({
+      ...item,
+      name: item.sports_items?.name,
+      price: item.sports_items?.price
+    }));
+
+    res.json(enriched);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -21,11 +28,13 @@ const getBookingItems = async (req, res) => {
 const createBookingItem = async (req, res) => {
   try {
     const { booking_id, item_id, quantity, unit_price } = req.body;
-    await db.query(
-      'INSERT INTO booking_items (booking_id, item_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
-      [booking_id, item_id, quantity, unit_price]
-    );
-    res.status(201).json({ message: 'Item added to booking' });
+    const { data, error } = await supabase
+      .from('booking_items')
+      .insert([{ booking_id, item_id, quantity, unit_price }])
+      .select();
+
+    if (error) throw error;
+    res.status(201).json({ message: 'Item added to booking', data: data[0] });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

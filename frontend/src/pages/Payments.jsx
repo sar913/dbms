@@ -9,8 +9,10 @@ import {
   CheckCircle2,
   AlertCircle,
   Trash2,
+  Search,
 } from 'lucide-react';
 import { getPayments, createPayment, getBookings, deletePayment } from '../services/api';
+import { toast } from 'react-hot-toast';
 
 export default function Payments() {
   const [payments, setPayments] = useState([]);
@@ -19,7 +21,14 @@ export default function Payments() {
   const [showModal, setShowModal] = useState(false);
   const [form, setForm] = useState({ booking_id: '', amount: '', method: 'cash' });
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
+  const filteredPayments = payments.filter(p => 
+    (p.bookings?.customers?.name && p.bookings.customers.name.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (p.bookings?.customers?.phone && p.bookings.customers.phone.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (p.method && p.method.toLowerCase().includes(searchQuery.toLowerCase())) ||
+    (p.amount && p.amount.toString().includes(searchQuery))
+  );
 
   const load = async () => {
     setLoading(true);
@@ -39,16 +48,16 @@ export default function Payments() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    setError('');
-    if (!form.booking_id || !form.amount) { setError('All fields are required.'); return; }
+    if (!form.booking_id || !form.amount) { toast.error('All fields are required.'); return; }
     setSubmitting(true);
     try {
       await createPayment(form);
+      toast.success('Payment recorded successfully!');
       setShowModal(false);
       setForm({ booking_id: '', amount: '', method: 'cash' });
       load();
     } catch (err) {
-      setError(err.response?.data?.error || 'Failed to record payment');
+      toast.error(err.response?.data?.error || 'Failed to record payment');
     } finally { setSubmitting(false); }
   };
 
@@ -56,9 +65,10 @@ export default function Payments() {
     if (!window.confirm('Delete this payment record? This will not cancel the booking.')) return;
     try {
       await deletePayment(id);
+      toast.success('Payment record deleted successfully!');
       load();
     } catch (err) {
-      alert(err.response?.data?.error || 'Failed to delete payment');
+      toast.error(err.response?.data?.error || 'Failed to delete payment');
     }
   };
 
@@ -78,28 +88,50 @@ export default function Payments() {
     return `${h}:${m} ${ampm}`;
   };
 
+  const [activeKpi, setActiveKpi] = useState(0);
+  const handleKpiScroll = (e) => {
+    const scrollLeft = e.target.scrollLeft;
+    const width = e.target.offsetWidth;
+    const index = Math.round(scrollLeft / width);
+    setActiveKpi(index);
+  };
+
   const totalRevenue = payments.reduce((s, p) => s + parseFloat(p.amount || 0), 0);
   const highestPay = payments.length ? Math.max(...payments.map(p => parseFloat(p.amount || 0))) : 0;
 
+  const kpis = [
+    { Icon: DollarSign, label: 'Highest Pay', value: `₹${highestPay.toLocaleString()}`, cls: 'blue' },
+    { Icon: ReceiptText, label: 'Total Payments', value: payments.length, cls: 'green' },
+    { Icon: TrendingUp, label: 'Avg. Transaction', value: `₹${payments.length ? Math.round(totalRevenue / payments.length).toLocaleString() : 0}`, cls: 'orange' },
+  ];
+
   return (
     <div className="page">
+      <div className="kpi-container mobile-only">
+        <div className="kpi-grid" onScroll={handleKpiScroll}>
+          {kpis.map(({ Icon, label, value, cls }) => (
+            <div className="kpi-card" key={label}>
+              <div className={`kpi-icon ${cls}`}><Icon size={22} strokeWidth={2} /></div>
+              <div className="kpi-value">{value}</div>
+              <div className="kpi-label">{label}</div>
+            </div>
+          ))}
+        </div>
+        <div className="kpi-dots">
+          {kpis.map((_, i) => (
+            <div key={i} className={`dot ${activeKpi === i ? 'dot--active' : ''}`} />
+          ))}
+        </div>
+      </div>
 
-      <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 24 }}>
-        <div className="kpi-card">
-          <div className="kpi-icon blue"><DollarSign size={22} strokeWidth={2} /></div>
-          <div className="kpi-value">₹{highestPay.toLocaleString()}</div>
-          <div className="kpi-label">Highest Pay</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-icon green"><ReceiptText size={22} strokeWidth={2} /></div>
-          <div className="kpi-value">{payments.length}</div>
-          <div className="kpi-label">Total Payments</div>
-        </div>
-        <div className="kpi-card">
-          <div className="kpi-icon orange"><TrendingUp size={22} strokeWidth={2} /></div>
-          <div className="kpi-value">₹{payments.length ? Math.round(totalRevenue / payments.length).toLocaleString() : 0}</div>
-          <div className="kpi-label">Avg. per Transaction</div>
-        </div>
+      <div className="kpi-grid desktop-only" style={{ gridTemplateColumns: 'repeat(3, 1fr)', marginBottom: 24 }}>
+        {kpis.map(({ Icon, label, value, cls }) => (
+          <div className="kpi-card" key={label}>
+            <div className={`kpi-icon ${cls}`}><Icon size={22} strokeWidth={2} /></div>
+            <div className="kpi-value">{value}</div>
+            <div className="kpi-label">{label}</div>
+          </div>
+        ))}
       </div>
 
       <div className="card">
@@ -109,12 +141,36 @@ export default function Payments() {
             <Plus size={14} /> Record Payment
           </button>
         </div>
+
+        <div style={{ padding: '12px 16px', borderBottom: '1px solid var(--gray-100)' }}>
+          <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
+            <Search size={16} style={{ position: 'absolute', left: '12px', color: 'var(--gray-400)' }} />
+            <input
+              type="text"
+              placeholder="Search by customer name, phone, amount or method..."
+              value={searchQuery}
+              onChange={e => setSearchQuery(e.target.value)}
+              style={{
+                width: '100%',
+                padding: '8px 12px 8px 36px',
+                borderRadius: '6px',
+                border: '1px solid var(--gray-200)',
+                fontSize: '14px',
+                outline: 'none',
+                backgroundColor: 'var(--bg-card)',
+                color: 'var(--text-main)',
+                transition: 'border-color 0.2s'
+              }}
+            />
+          </div>
+        </div>
+
         {loading ? (
           <div className="spinner-wrap"><div className="spinner" /></div>
-        ) : payments.length === 0 ? (
+        ) : filteredPayments.length === 0 ? (
           <div className="empty-state">
             <CreditCard size={40} strokeWidth={1.5} color="var(--gray-300)" />
-            <p>No payments recorded yet</p>
+            <p>{searchQuery ? 'No matching payments found' : 'No payments recorded yet'}</p>
           </div>
         ) : (
           <div className="table-wrap">
@@ -123,7 +179,7 @@ export default function Payments() {
                 <tr><th>#</th><th>Customer</th><th>Booking Date</th><th>Slot</th><th>Amount</th><th>Method</th><th>Paid At</th><th></th></tr>
               </thead>
               <tbody>
-                {payments.map((p, i) => (
+                {filteredPayments.map((p, i) => (
                   <tr key={p.id}>
                     <td>{i + 1}</td>
                     <td>
@@ -141,8 +197,8 @@ export default function Payments() {
                     <td><span className="badge badge-blue">{p.method}</span></td>
                     <td>{formatDate(p.paid_at)}</td>
                     <td>
-                      <button className="btn btn-danger btn-sm" onClick={() => handleDelete(p.id)} title="Delete Payment">
-                        <Trash2 size={14} />
+                      <button className="btn btn-danger btn-sm" onClick={() => handleDelete(p.id)} title="Delete Payment" aria-label={`Delete payment for ${p.bookings?.customers?.name || 'Unknown'}`}>
+                        <Trash2 size={14} aria-hidden="true" />
                       </button>
                     </td>
                   </tr>
@@ -159,13 +215,12 @@ export default function Payments() {
           <div className="modal">
             <div className="modal-header">
               <h3>Record Payment</h3>
-              <button className="modal-close" onClick={() => setShowModal(false)}><X size={20} /></button>
+              <button className="modal-close" onClick={() => setShowModal(false)} aria-label="Close Modal"><X size={20} aria-hidden="true" /></button>
             </div>
-            {error && <div className="alert alert-error"><AlertCircle size={15} /> {error}</div>}
             <form onSubmit={handleSubmit}>
               <div className="form-group">
-                <label>Select Booking *</label>
-                <select value={form.booking_id} onChange={handleBookingSelect}>
+                <label htmlFor="selectBooking">Select Booking *</label>
+                <select id="selectBooking" value={form.booking_id} onChange={handleBookingSelect}>
                   <option value="">— Select confirmed booking —</option>
                   {bookings.map(b => (
                     <option key={b.id} value={b.id}>
@@ -175,13 +230,13 @@ export default function Payments() {
                 </select>
               </div>
               <div className="form-group">
-                <label>Amount (₹) *</label>
-                <input type="number" min={1} step="0.01" placeholder="0.00" value={form.amount}
+                <label htmlFor="amount">Amount (₹) *</label>
+                <input id="amount" type="number" min={1} step="0.01" placeholder="0.00" value={form.amount}
                   onChange={e => setForm(p => ({ ...p, amount: e.target.value }))} />
               </div>
               <div className="form-group">
-                <label>Payment Method</label>
-                <select value={form.method} onChange={e => setForm(p => ({ ...p, method: e.target.value }))}>
+                <label htmlFor="paymentMethod">Payment Method</label>
+                <select id="paymentMethod" value={form.method} onChange={e => setForm(p => ({ ...p, method: e.target.value }))}>
                   <option value="cash">Cash</option>
                   <option value="upi">UPI</option>
                   <option value="card">Card</option>

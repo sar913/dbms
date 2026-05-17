@@ -1,11 +1,7 @@
-import { useEffect, useState, useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import {
   CalendarDays,
   DollarSign,
-  BarChart3,
-  Wrench,
-  CheckCircle2,
-  XCircle,
   TrendingUp,
   Download,
   Calendar,
@@ -14,6 +10,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { getBookings, getPayments, getMaintenance, getReportStats, getCustomers } from '../services/api';
+import { toast } from 'react-hot-toast';
 import {
   AreaChart,
   Area,
@@ -100,7 +97,7 @@ export default function Dashboard() {
         dailyTrend,
       });
     } catch (err) {
-      console.error(err);
+      // Handled silently to prevent UI disruption
     } finally {
       setLoading(false);
     }
@@ -181,14 +178,17 @@ export default function Dashboard() {
       doc.setTextColor(156, 163, 175);
       doc.text("Confidential Business Report - TurfPro Management System", 105, 285, { align: 'center' });
 
+      toast.success("Business report generated successfully!");
       doc.save(`TurfPro_Report_${reportRange.start}_to_${reportRange.end}.pdf`);
       setShowReportModal(false);
     } catch (err) {
-      alert("Failed to generate report: " + err.message);
+      toast.error("Failed to generate report: " + err.message);
     } finally {
       setGenerating(false);
     }
   };
+
+  const [activeKpi, setActiveKpi] = useState(0);
 
   if (loading) return <div className="spinner-wrap"><div className="spinner" /></div>;
 
@@ -208,55 +208,78 @@ export default function Dashboard() {
     return `${h}:${m} ${ampm}`;
   };
 
+  const handleKpiScroll = (e) => {
+    const scrollLeft = e.target.scrollLeft;
+    const width = e.target.offsetWidth;
+    const index = Math.round(scrollLeft / width);
+    setActiveKpi(index);
+  };
+
   const kpis = [
     { Icon: CalendarDays, label: 'Total Bookings', value: stats.totalBookings, cls: 'green' },
     { Icon: TrendingUp, label: 'Customers', value: stats.totalCustomers, cls: 'orange' },
     { Icon: DollarSign, label: 'Total Revenue', value: `₹${stats.totalRevenue.toLocaleString()}`, cls: 'red' },
+    { Icon: Calendar, label: 'Next Slot', value: stats.nextBooking ? stats.nextBooking.customers?.name : 'No Slot', cls: 'gold', isNext: true }
   ];
 
   return (
     <div className="page">
-      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+      <div className="page-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px' }}>
         <div>
           <h2>Dashboard</h2>
           <p>Welcome back — here's your turf at a glance</p>
         </div>
-        <button className="btn btn-primary" onClick={() => setShowReportModal(true)}>
-          <FileText size={16} /> Generate Report
+        <button className="btn btn-primary" onClick={() => setShowReportModal(true)} aria-label="Generate Report">
+          <FileText size={16} aria-hidden="true" /> <span className="desktop-only">Generate Report</span>
+          <span className="mobile-only">Report</span>
         </button>
       </div>
 
-      <div className="kpi-grid">
-        {kpis.map(({ Icon, label, value, cls }) => (
-          <div className="kpi-card" key={label}>
+      <div className="kpi-container mobile-only">
+        <div className="kpi-grid" onScroll={handleKpiScroll}>
+          {kpis.map(({ Icon, label, value, cls, isNext }) => (
+            <div className={`kpi-card ${isNext ? 'highlight gold-border' : ''}`} key={label}>
+              <div className={`kpi-icon ${cls}`}>
+                <Icon size={22} strokeWidth={2} />
+              </div>
+              <div className="kpi-value" style={isNext ? { fontSize: '1.2rem', marginBottom: 4 } : {}}>{value}</div>
+              <div className="kpi-label">{label}</div>
+              {isNext && stats.nextBooking && (
+                <div className="kpi-label" style={{ textTransform: 'none', color: 'var(--gray-400)', fontWeight: 500 }}>
+                  {formatDate(stats.nextBooking.booking_date)} @ {format12h(stats.nextBooking.start_time)}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        <div className="kpi-dots">
+          {kpis.map((_, i) => (
+            <div key={i} className={`dot ${activeKpi === i ? 'dot--active' : ''}`} />
+          ))}
+        </div>
+      </div>
+
+      <div className="kpi-grid desktop-only">
+        {kpis.map(({ Icon, label, value, cls, isNext }) => (
+          <div className={`kpi-card ${isNext ? 'highlight gold-border' : ''}`} key={label}>
             <div className={`kpi-icon ${cls}`}>
               <Icon size={22} strokeWidth={2} />
             </div>
-            <div className="kpi-value">{value}</div>
+            <div className="kpi-value" style={isNext ? { fontSize: '1.2rem', marginBottom: 4 } : {}}>{value}</div>
             <div className="kpi-label">{label}</div>
+            {isNext && stats.nextBooking && (
+              <div className="kpi-label" style={{ textTransform: 'none', color: 'var(--gray-400)', fontWeight: 500 }}>
+                {formatDate(stats.nextBooking.booking_date)} @ {format12h(stats.nextBooking.start_time)}
+              </div>
+            )}
           </div>
         ))}
-
-        {/* Dynamic Next Slot Card */}
-        <div className="kpi-card highlight gold-border">
-          <div className="kpi-icon gold">
-            <Calendar size={22} strokeWidth={2} />
-          </div>
-          <div className="kpi-value" style={{ fontSize: '1.2rem', marginBottom: 4 }}>
-            {stats.nextBooking ? stats.nextBooking.customers?.name : '—'}
-          </div>
-          <div className="kpi-label" style={{ textTransform: 'none', color: 'var(--gray-400)', fontWeight: 500 }}>
-            {stats.nextBooking 
-              ? `${formatDate(stats.nextBooking.booking_date)} @ ${format12h(stats.nextBooking.start_time)}` 
-              : 'No upcoming slots'}
-          </div>
-        </div>
       </div>
 
       <div className="recent-grid" style={{ gridTemplateColumns: '1fr', marginBottom: 24 }}>
         <div className="card" style={{ height: '400px' }}>
-          <div className="card-header"><h3>Revenue Trend (Last 7 Days)</h3></div>
-          <div className="card-body" style={{ height: '320px', padding: '10px 40px' }}>
+          <div className="card-header"><h3>Revenue Trend</h3></div>
+          <div className="card-body chart-body">
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={stats.dailyTrend}>
                 <defs>
@@ -332,19 +355,19 @@ export default function Dashboard() {
           <div className="modal">
             <div className="modal-header">
               <h3>Generate Business Report</h3>
-              <button className="modal-close" onClick={() => setShowReportModal(false)}><X size={20} /></button>
+              <button className="modal-close" onClick={() => setShowReportModal(false)} aria-label="Close Modal"><X size={20} aria-hidden="true" /></button>
             </div>
             <div className="card-body" style={{ padding: 0 }}>
               <p style={{ fontSize: '14px', color: 'var(--gray-500)', marginBottom: '20px' }}>
                 Select a date range to generate a comprehensive PDF summary of your turf performance.
               </p>
               <div className="form-group">
-                <label>Start Date</label>
-                <input type="date" value={reportRange.start} onChange={e => setReportRange(p => ({ ...p, start: e.target.value }))} />
+                <label htmlFor="startDate">Start Date</label>
+                <input id="startDate" type="date" value={reportRange.start} onChange={e => setReportRange(p => ({ ...p, start: e.target.value }))} />
               </div>
               <div className="form-group">
-                <label>End Date</label>
-                <input type="date" value={reportRange.end} onChange={e => setReportRange(p => ({ ...p, end: e.target.value }))} />
+                <label htmlFor="endDate">End Date</label>
+                <input id="endDate" type="date" value={reportRange.end} onChange={e => setReportRange(p => ({ ...p, end: e.target.value }))} />
               </div>
               <div style={{ display: 'flex', gap: 12, marginTop: 24 }}>
                 <button className="btn btn-secondary" style={{ flex: 1 }} onClick={() => setShowReportModal(false)}>Cancel</button>
